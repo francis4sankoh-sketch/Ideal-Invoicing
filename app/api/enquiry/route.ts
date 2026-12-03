@@ -32,12 +32,15 @@ type ProductRow = {
   photos: string[] | null;
 };
 
+// The quantity on the end of a website item: "(x2)", "(×16)" (the website's multiplication sign), "(* 3)".
+const QTY = '\\(\\s*[x×*]\\s*(\\d+)\\s*\\)';
+
 /**
- * Parse a string item like "Peacock Chair (x2)" into { name, quantity }.
- * Falls back to quantity=1 when no (xN) suffix is present.
+ * Parse a string item like "Tiffany Chair ·Gold (×16)" into { name, quantity }.
+ * Falls back to quantity=1 when there's no quantity on the end.
  */
 function parseStringItem(s: string): { name: string; quantity: number } {
-  const match = s.match(/^(.*?)\s*\(x\s*(\d+)\s*\)\s*$/i);
+  const match = s.match(new RegExp(`^(.*?)\\s*${QTY}\\s*$`, 'i'));
   if (match) {
     return { name: match[1].trim(), quantity: Number(match[2]) || 1 };
   }
@@ -56,9 +59,9 @@ function normaliseItems(raw: SelectedItem[] | undefined): Array<{ name: string; 
   const out: Array<{ name: string; quantity: number; notes?: string }> = [];
   for (const item of raw) {
     if (typeof item === 'string') {
-      // If the string contains commas and multiple "(xN)" markers, split it
-      const parts = item.includes(',') && /\(x\s*\d+\s*\)/i.test(item)
-        ? item.split(/,\s*(?=[^,]*\(x\s*\d+\s*\))/i)
+      // If the string contains commas and multiple quantity markers, split it
+      const parts = item.includes(',') && new RegExp(QTY, 'i').test(item)
+        ? item.split(new RegExp(`,\\s*(?=[^,]*${QTY.replace('(\\d+)', '\\d+')})`, 'i'))
         : [item];
       for (const part of parts) {
         const parsed = parseStringItem(part);
@@ -66,7 +69,7 @@ function normaliseItems(raw: SelectedItem[] | undefined): Array<{ name: string; 
       }
     } else if (item && typeof item === 'object') {
       const name = item.product_name || item.equipment_name || item.name || '';
-      const quantity = Number(item.quantity ?? 1) || 1;
+      const quantity = Math.max(1, Math.round(Number(item.quantity ?? 1)) || 1);
       if (name) out.push({ name, quantity, notes: item.notes });
     }
   }

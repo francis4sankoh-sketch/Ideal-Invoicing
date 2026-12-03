@@ -688,6 +688,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ id: stri
                       <span className="text-xs text-[var(--color-text-muted)] mt-2 w-6">{idx + 1}.</span>
                       <div className="flex-1 grid grid-cols-12 gap-3">
                         <div className="col-span-12 md:col-span-5">
+                          <label className="block text-[11px] font-medium uppercase tracking-wide whitespace-nowrap text-[var(--color-text-muted)] mb-1">Item</label>
                           <textarea
                             value={item.description}
                             onChange={(e) => updateLineItem(item.id, 'description', e.target.value)}
@@ -697,6 +698,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ id: stri
                           />
                         </div>
                         <div className="col-span-4 md:col-span-2">
+                          <label className="block text-[11px] font-medium uppercase tracking-wide whitespace-nowrap text-[var(--color-text-muted)] mb-1">Qty</label>
                           <input
                             type="number"
                             min="1"
@@ -707,6 +709,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ id: stri
                           />
                         </div>
                         <div className="col-span-4 md:col-span-2">
+                          <label className="block text-[11px] font-medium uppercase tracking-wide whitespace-nowrap text-[var(--color-text-muted)] mb-1">Price each</label>
                           <input
                             type="number"
                             step="0.01"
@@ -716,10 +719,11 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ id: stri
                             className="w-full px-3 py-2 border border-[var(--color-border)] rounded-md text-sm bg-white dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                           />
                         </div>
-                        <div className="col-span-3 md:col-span-2 flex items-center">
-                          <span className="text-sm font-medium">{formatCurrency(item.total)}</span>
+                        <div className="col-span-3 md:col-span-2">
+                          <label className="block text-[11px] font-medium uppercase tracking-wide whitespace-nowrap text-[var(--color-text-muted)] mb-1">Amount</label>
+                          <p className="py-2 text-sm font-medium" title="Qty × price each">{formatCurrency(item.total)}</p>
                         </div>
-                        <div className="col-span-1 flex items-center gap-1">
+                        <div className="col-span-1 flex items-center gap-1 pt-6">
                           <button onClick={() => toggleExpand(item.id)} className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
                             {expandedItems.has(item.id) ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                           </button>
