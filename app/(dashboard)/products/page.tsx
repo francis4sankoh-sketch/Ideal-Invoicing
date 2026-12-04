@@ -10,7 +10,7 @@ import { Product, ColorVariant } from '@/types';
 import { formatCurrency } from '@/lib/utils/format';
 import { uploadProductPhoto, ACCEPT_ATTR } from '@/lib/utils/photo-upload';
 import { cached, invalidate, TTL } from '@/lib/utils/cache';
-import { Package, Plus, Search, Trash2, Image as ImageIcon } from 'lucide-react';
+import { Package, Plus, Search, Trash2, Image as ImageIcon, ClipboardList } from 'lucide-react';
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -21,6 +21,11 @@ export default function ProductsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
+  const [stockOpen, setStockOpen] = useState(false);
+  const [stockDraft, setStockDraft] = useState<Record<string, string>>({});
+  const [stockSearch, setStockSearch] = useState('');
+  const [stockOnlyMissing, setStockOnlyMissing] = useState(false);
+  const [stockSaving, setStockSaving] = useState(false);
   const supabase = createClient();
 
   const [form, setForm] = useState({
@@ -122,6 +127,51 @@ export default function ProductsPage() {
     loadProducts(true);
   };
 
+  const openStock = () => {
+    const draft: Record<string, string> = {};
+    for (const p of products) draft[p.id] = p.quantity_owned == null ? '' : String(p.quantity_owned);
+    setStockDraft(draft);
+    setStockSearch('');
+    setStockOnlyMissing(products.some((p) => p.is_active && p.quantity_owned == null));
+    setStockOpen(true);
+  };
+
+  const stockValue = (raw: string): number | null => {
+    const t = raw.trim();
+    if (t === '') return null;
+    const n = Number(t);
+    return Number.isInteger(n) && n >= 0 ? n : NaN;
+  };
+
+  const stockChanges = products.filter((p) => {
+    const raw = stockDraft[p.id];
+    if (raw === undefined) return false;
+    return stockValue(raw) !== (p.quantity_owned ?? null);
+  });
+
+  const saveStock = async () => {
+    const bad = stockChanges.filter((p) => Number.isNaN(stockValue(stockDraft[p.id])));
+    if (bad.length) {
+      alert(`Use whole numbers of 0 or more. Check: ${bad.map((p) => p.name).join(', ')}`);
+      return;
+    }
+    setStockSaving(true);
+    const results = await Promise.all(
+      stockChanges.map((p) =>
+        supabase.from('products').update({ quantity_owned: stockValue(stockDraft[p.id]) }).eq('id', p.id)
+      )
+    );
+    setStockSaving(false);
+    const failed = results.filter((r) => r.error);
+    invalidate('products_active');
+    await loadProducts(true);
+    if (failed.length) {
+      alert(`${failed.length} of ${results.length} counts didn't save: ${failed[0].error!.message}`);
+      return;
+    }
+    setStockOpen(false);
+  };
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
@@ -158,6 +208,14 @@ export default function ProductsPage() {
   const removeVariant = (idx: number) => {
     setForm({ ...form, color_variants: form.color_variants.filter((_, i) => i !== idx) });
   };
+
+  const missingCount = products.filter((p) => p.is_active && p.quantity_owned == null).length;
+
+  const stockRows = products.filter((p) => {
+    if (!p.is_active) return false;
+    if (stockOnlyMissing && p.quantity_owned != null) return false;
+    return p.name.toLowerCase().includes(stockSearch.toLowerCase());
+  });
 
   const categories = [...new Set(products.map((p) => p.category).filter(Boolean))] as string[];
 
@@ -207,10 +265,25 @@ export default function ProductsPage() {
             Show inactive
           </label>
         </div>
-        <Button onClick={openNew}>
-          <Plus className="w-4 h-4" /> New Product
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={openStock}>
+            <ClipboardList className="w-4 h-4" /> Stock counts
+          </Button>
+          <Button onClick={openNew}>
+            <Plus className="w-4 h-4" /> New Product
+          </Button>
+        </div>
       </div>
+
+      {missingCount > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-md border border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 text-sm">
+          <span>
+            {missingCount} {missingCount === 1 ? 'product has' : 'products have'} no stock count, so the app can&apos;t warn you when
+            bookings on the same day need more than you own.
+          </span>
+          <Button size="sm" variant="outline" onClick={openStock}>Enter counts</Button>
+        </div>
+      )}
 
       {/* Grid */}
       {filtered.length === 0 ? (
@@ -249,11 +322,77 @@ export default function ProductsPage() {
                   {formatCurrency(p.default_price)}
                   {p.gst_inclusive && <span className="text-xs font-normal text-[var(--color-text-muted)] ml-1">inc GST</span>}
                 </p>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  {p.quantity_owned != null ? `You own ${p.quantity_owned}` : 'No stock count'}
+                </p>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      {/* Stock counts */}
+      <Modal open={stockOpen} onClose={() => setStockOpen(false)} title="Stock counts" size="lg">
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--color-text-muted)]">
+            Type how many of each item you own. Leave it blank for things you don&apos;t count, like delivery or styling packages.
+          </p>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <input
+              type="text"
+              placeholder="Search..."
+              value={stockSearch}
+              onChange={(e) => setStockSearch(e.target.value)}
+              className="w-full sm:max-w-xs px-3 py-2 border border-[var(--color-border)] rounded-md text-sm bg-white dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+            />
+            <label className="flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
+              <input type="checkbox" checked={stockOnlyMissing} onChange={(e) => setStockOnlyMissing(e.target.checked)} />
+              Only show items with no count
+            </label>
+          </div>
+          <div className="max-h-[55vh] overflow-y-auto border border-[var(--color-border)] rounded-md divide-y divide-[var(--color-border)]">
+            {stockRows.length === 0 ? (
+              <p className="p-4 text-sm text-center text-[var(--color-text-muted)]">Nothing to show.</p>
+            ) : (
+              stockRows.map((p) => (
+                <div key={p.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="w-10 h-10 shrink-0 rounded bg-[var(--color-bg-light)] flex items-center justify-center overflow-hidden">
+                    {p.photos?.[0] ? (
+                      <img src={p.photos[0]} alt="" loading="lazy" className="w-full h-full object-contain" />
+                    ) : (
+                      <ImageIcon className="w-4 h-4 text-[var(--color-text-muted)]" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-[var(--color-text)] truncate">{p.name}</p>
+                    {p.category && <p className="text-xs text-[var(--color-text-muted)] truncate">{p.category}</p>}
+                  </div>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    aria-label={`How many ${p.name} you own`}
+                    placeholder="Not counted"
+                    value={stockDraft[p.id] ?? ''}
+                    onChange={(e) => setStockDraft((d) => ({ ...d, [p.id]: e.target.value }))}
+                    className="w-28 px-2 py-1.5 border border-[var(--color-border)] rounded-md text-sm text-right bg-white dark:bg-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                  />
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3 mt-6">
+          <span className="text-sm text-[var(--color-text-muted)]">
+            {stockChanges.length === 0 ? 'No changes yet' : `${stockChanges.length} to save`}
+          </span>
+          <div className="flex gap-3">
+            <Button variant="outline" onClick={() => setStockOpen(false)}>Cancel</Button>
+            <Button onClick={saveStock} loading={stockSaving} disabled={stockChanges.length === 0}>Save counts</Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Product Modal */}
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingProduct ? 'Edit Product' : 'New Product'} size="lg">

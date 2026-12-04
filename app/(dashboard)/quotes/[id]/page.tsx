@@ -22,6 +22,7 @@ import { deletePhotosForLineItems } from '@/lib/utils/photo-upload';
 import { cached, invalidate, TTL } from '@/lib/utils/cache';
 import { roundCents } from '@/lib/utils/money';
 import { takeNumber } from '@/lib/utils/take-number';
+import { checkStock } from '@/lib/utils/stock';
 import { sendEmail } from '@/lib/utils/send-email';
 
 export default function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -59,59 +60,14 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ id: stri
 
   const checkAvailability = async () => {
     if (!quote?.event_date) return;
-
-    const norm = (s: string) => s.toLowerCase().trim();
-    // Map product name -> quantity_owned (only tracked products)
-    const tracked = new Map<string, { name: string; owned: number }>();
-    for (const p of products) {
-      if (p.quantity_owned != null) tracked.set(norm(p.name), { name: p.name, owned: p.quantity_owned });
-    }
-    if (tracked.size === 0) {
-      setStockWarnings([]);
-      return;
-    }
-
-    // Other bookings on the same event date: accepted quotes + non-cancelled invoices
-    const [otherQuotesRes, invoicesRes] = await Promise.all([
-      supabase
-        .from('quotes')
-        .select('id, quote_number, line_items')
-        .eq('event_date', quote.event_date)
-        .eq('status', 'accepted')
-        .neq('id', quote.id || '00000000-0000-0000-0000-000000000000'),
-      supabase
-        .from('invoices')
-        .select('id, invoice_number, line_items, status')
-        .eq('event_date', quote.event_date)
-        .neq('status', 'cancelled'),
-    ]);
-
-    // Tally committed quantity per tracked product across other bookings
-    const committed = new Map<string, number>();
-    const addItems = (items: LineItem[] | undefined) => {
-      for (const li of items || []) {
-        const key = norm(li.description || '');
-        if (tracked.has(key)) committed.set(key, (committed.get(key) || 0) + (li.quantity || 0));
-      }
-    };
-    for (const q of otherQuotesRes.data || []) addItems(q.line_items as LineItem[]);
-    for (const inv of invoicesRes.data || []) addItems(inv.line_items as LineItem[]);
-
-    // Compare against this quote's items
-    const warnings: string[] = [];
-    for (const li of quote.line_items) {
-      const key = norm(li.description || '');
-      const t = tracked.get(key);
-      if (!t) continue;
-      const already = committed.get(key) || 0;
-      const totalNeeded = already + (li.quantity || 0);
-      if (totalNeeded > t.owned) {
-        warnings.push(
-          `${t.name}: need ${totalNeeded} on ${formatDateAU(quote.event_date)} (${already} already booked + ${li.quantity} here) but you only own ${t.owned}.`
-        );
-      }
-    }
-    setStockWarnings(warnings);
+    setStockWarnings(
+      await checkStock(supabase, {
+        products,
+        items: quote.line_items,
+        eventDate: quote.event_date,
+        excludeQuoteId: quote.id,
+      })
+    );
   };
 
   const loadData = async () => {

@@ -24,6 +24,7 @@ import { deletePhotosForLineItems } from '@/lib/utils/photo-upload';
 import { cached, TTL } from '@/lib/utils/cache';
 import { depositMet as isDepositMet, isOverdue, roundCents } from '@/lib/utils/money';
 import { takeNumber } from '@/lib/utils/take-number';
+import { checkStock } from '@/lib/utils/stock';
 import { sendEmail } from '@/lib/utils/send-email';
 import { advanceEnquiryForInvoice } from '@/lib/utils/enquiry-status';
 import {
@@ -121,56 +122,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
   const checkAvailability = async () => {
     if (!invoice?.event_date) return;
-
-    const norm = (s: string) => s.toLowerCase().trim();
-    const tracked = new Map<string, { name: string; owned: number }>();
-    for (const p of products) {
-      if (p.quantity_owned != null) tracked.set(norm(p.name), { name: p.name, owned: p.quantity_owned });
-    }
-    if (tracked.size === 0) {
-      setStockWarnings([]);
-      return;
-    }
-
-    // Other bookings on the same event date: non-cancelled invoices + any still-open quotes
-    const [otherInvoicesRes, otherQuotesRes] = await Promise.all([
-      supabase
-        .from('invoices')
-        .select('id, invoice_number, line_items, status')
-        .eq('event_date', invoice.event_date)
-        .neq('status', 'cancelled')
-        .neq('id', invoice.id || '00000000-0000-0000-0000-000000000000'),
-      supabase
-        .from('quotes')
-        .select('id, quote_number, line_items')
-        .eq('event_date', invoice.event_date)
-        .eq('status', 'accepted'),
-    ]);
-
-    const committed = new Map<string, number>();
-    const addItems = (items: LineItem[] | undefined) => {
-      for (const li of items || []) {
-        const key = norm(li.description || '');
-        if (tracked.has(key)) committed.set(key, (committed.get(key) || 0) + (li.quantity || 0));
-      }
-    };
-    for (const inv of otherInvoicesRes.data || []) addItems(inv.line_items as LineItem[]);
-    for (const q of otherQuotesRes.data || []) addItems(q.line_items as LineItem[]);
-
-    const warnings: string[] = [];
-    for (const li of invoice.line_items) {
-      const key = norm(li.description || '');
-      const t = tracked.get(key);
-      if (!t) continue;
-      const already = committed.get(key) || 0;
-      const totalNeeded = already + (li.quantity || 0);
-      if (totalNeeded > t.owned) {
-        warnings.push(
-          `${t.name}: need ${totalNeeded} on ${formatDateAU(invoice.event_date)} (${already} already booked + ${li.quantity} here) but you only own ${t.owned}.`
-        );
-      }
-    }
-    setStockWarnings(warnings);
+    setStockWarnings(
+      await checkStock(supabase, {
+        products,
+        items: invoice.line_items,
+        eventDate: invoice.event_date,
+        excludeInvoiceId: invoice.id,
+      })
+    );
   };
 
   // Customer messages on this invoice (from the portal); opening the invoice marks them read.
